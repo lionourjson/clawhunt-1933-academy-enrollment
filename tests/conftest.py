@@ -33,8 +33,8 @@ from app.models.business import (  # noqa: F401
 from app.publisher.stub import StubEventPublisher
 from app.registrations.stub import StubRegistrationsClient
 
-TEST_DB_URL = os.environ["APP_DATABASE_TEST_URL"]
-ADMIN_DB_URL = os.environ["APP_DATABASE_ADMIN_URL"]
+TEST_DB_URL = os.getenv("APP_DATABASE_TEST_URL")
+ADMIN_DB_URL = os.getenv("APP_DATABASE_ADMIN_URL")
 
 ORG = "org-demo"
 SITE_EAST = "site-east"
@@ -60,6 +60,11 @@ def _ensure_test_db(admin_url: str, test_url: str) -> None:
 
 @pytest.fixture(scope="session")
 def pg_engine() -> Generator[Engine, None, None]:
+    if not TEST_DB_URL or not ADMIN_DB_URL:
+        pytest.skip(
+            "PostgreSQL integration tests require APP_DATABASE_TEST_URL and "
+            "APP_DATABASE_ADMIN_URL environment variables"
+        )
     _ensure_test_db(ADMIN_DB_URL, TEST_DB_URL)
     engine = create_engine(TEST_DB_URL, future=True)
     Base.metadata.create_all(engine)

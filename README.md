@@ -77,7 +77,7 @@ Production and all verification use PostgreSQL 16, as required by the work order
 
 ### PostgreSQL test setup
 
-Set `APP_DATABASE_ADMIN_URL` and `APP_DATABASE_TEST_URL` in the process environment using the values for your isolated PostgreSQL instance. The pytest fixture has no embedded connection-string fallback and creates the named test database when needed. Then install `requirements.txt` and run the full suite with `python -m pytest -q`. The concurrency cases use independent PostgreSQL sessions; no SQLite mode is provided.
+Set `APP_DATABASE_ADMIN_URL` and `APP_DATABASE_TEST_URL` in the process environment using the values for your isolated PostgreSQL instance. The pytest fixture has no embedded connection-string fallback and creates the named test database when needed. Then install `requirements.txt` and run the full suite with `python -m pytest -q`. If either variable is absent, PostgreSQL-backed tests are skipped with a setup message instead of failing during test collection. The concurrency cases use independent PostgreSQL sessions; no SQLite mode is provided.
 
 ## 4. Tests — real run output
 
