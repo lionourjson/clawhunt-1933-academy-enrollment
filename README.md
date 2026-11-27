@@ -4,7 +4,7 @@ Member Space Platform · Stage VI "Academy v1" · work order **【S6-ACAD-020】
 
 `POST /api/mini/academy/sessions/{sid}/enrollments` — the full enrollment flow: signup-eligibility check → entitlement deduction → activity-module registration → `acad_enrollments` row → member learning record → `academy.enrollment.created` event. Plus `Idempotency-Key` replay, deduction rollback when the activity module fails (AC1), and the waitlist-promotion listener (`registration.promoted` → deduct 1 slot).
 
-Backend: Python 3.14.3 / FastAPI / SQLAlchemy 2 / Alembic / PostgreSQL 16.10. The integration suite uses PostgreSQL; `tests/test_offline_sqlite.py` also verifies the real enrollment service with SQLite and no database server. All configuration is read from environment variables (`.env.example`). This order has **no money fields** — `fee_mode=entitlement` counts benefit slots, not money, so the 「金额以分存整数」 rule has no carrier here (stated per the work-order convention).
+Backend: Python 3.14.3 / FastAPI / SQLAlchemy 2 / Alembic / PostgreSQL 16.10. The full test suite and concurrency checks use PostgreSQL 16, matching the work-order database contract. All connection settings are supplied through environment variables (`.env.example`). This order has **no money fields** — `fee_mode=entitlement` counts benefit slots, not money, so the 「金额以分存整数」 rule has no carrier here (stated per the work-order convention).
 
 All data in this repository is **fictional** (course sessions, companies, people, phone numbers are invented; no real personal or business information; no customer names appear).
 
@@ -18,7 +18,7 @@ Quoted verbatim from the work order (Chinese original).
 
 - **Implementation**: `app/enrollment/service.py` `enroll` — step ② `_maybe_deduct` calls `StubEntitlementClient.deduct` (ledger entry, member account −1); step ③ `_call_activity` raises `dependency_failed` (HTTP 502) on `RegistrationsError`; the failure path calls `entitlement.refund(deduction.deduction_id)` **before** re-raising, so the ledger entry is marked refunded and the account is restored. The enrollment transaction also rolls back (no enrollment row, no idempotency key survives a failed attempt).
 - **Evidence**: `tests/test_acceptance.py::test_ac1_activity_failure_refunds_deduction` asserts the entitlement call sequence is exactly `[deduct, refund]`, `active_deductions()` is empty, `remaining(member-east-001) == 8` (restored), the HTTP answer is `502 code=50200`, and the `acad_enrollments` table is empty afterwards. `tests/test_enrollment_flow.py::test_failed_attempt_releases_idempotency_key` adds the retry side of the rollback: after the 502 the idempotency row is gone, and the same key succeeds on retry with `replayed=false`. (The smoke run does not inject an activity-module failure — the stub is in-process and cannot be told to fail over HTTP — so the rollback evidence lives in these two tests, both against real PostgreSQL.)
-- **Test**: passed (§4 — 38 passed, including offline SQLite concurrency).
+- **Test**: passed (§4 — 38 passed, 1 Starlette/httpx deprecation warning).
 
 ### AC2 「同一 Idempotency-Key 请求两次只产生一条报名与一条扣减（测试通过）」
 
@@ -73,29 +73,23 @@ set APP_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/academy_enroll
 .venv/Scripts/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Production and full-suite verification use PostgreSQL 16. The core enrollment service also supports deterministic offline verification with SQLite: SQLite obtains `BEGIN IMMEDIATE` before checking the idempotency row and holds its database write reservation through commit/rollback. This mode runs the actual enrollment service and uses two independent sessions to verify idempotency and side-effect counts; SQLite's coarse database-wide write reservation is for local verification, while PostgreSQL advisory locks remain the production concurrency mechanism. The smoke script still needs a **fresh** PostgreSQL database because enrollments are unique per member+session.
+Production and all verification use PostgreSQL 16, as required by the work order. PostgreSQL transaction-scoped advisory locks serialize requests for the same natural enrollment identity even when `Idempotency-Key` is omitted; keyed requests additionally serialize on `(org_id, key)` before eligibility, entitlement, or activity side effects. The smoke script needs a **fresh** PostgreSQL database because enrollments are unique per member+session.
 
-### Offline core-flow check
+### PostgreSQL test setup
 
-SQLite ships with Python; no server or separate database setup is needed. From the repository root, install `requirements.txt` and run:
-
-```
-python -m pytest -q tests/test_offline_sqlite.py
-```
-
-The test creates a temporary SQLite database, creates the SQLAlchemy model tables, runs two concurrent service calls with the same org/key, verifies one enrollment, one idempotency row, one entitlement deduction, and one activity registration, then deletes the temporary directory with pytest's `tmp_path` fixture. The test does not connect to PostgreSQL. To run the full integration suite and PostgreSQL concurrency test, configure the PostgreSQL variables in `.env.example` and run `python -m pytest -q`.
+Set `APP_DATABASE_ADMIN_URL` and `APP_DATABASE_TEST_URL` in the process environment using the values for your isolated PostgreSQL instance. The pytest fixture has no embedded connection-string fallback and creates the named test database when needed. Then install `requirements.txt` and run the full suite with `python -m pytest -q`. The concurrency cases use independent PostgreSQL sessions; no SQLite mode is provided.
 
 ## 4. Tests — real run output
 
-Environment: Windows 10.0.26200 x64, PostgreSQL 16.10 for integration tests, Python 3.14.3, SQLAlchemy 2.0.44, pytest 9.2.0. The offline SQLite test requires no database service.
+Environment: Windows 10.0.26200 x64, PostgreSQL 16.10 for the full integration suite, Python 3.14.3, SQLAlchemy 2.0.44, pytest 9.2.0. All tests use PostgreSQL fixtures and independent sessions for concurrency checks.
 
 ```
 $ python -m pytest -q
 ......................................                                   [100%]
-38 passed, 1 warning in 0.83s
+38 passed, 1 warning in 0.53s
 ```
 
-The suite comprises 4 acceptance tests, 18 boundary tests, 15 enrollment-flow tests, and 1 offline SQLite concurrency test. The one warning in this run is Starlette's deprecation warning about using `httpx` with `starlette.testclient`. The PostgreSQL same-key test uses two independent PostgreSQL sessions; the offline test uses two independent SQLite sessions and asserts exactly one enrollment, one idempotency row, one deduction, one activity registration, and one replay response.
+The suite comprises 4 acceptance tests, 18 boundary tests, and 16 enrollment-flow cases (including parameterized concurrent requests with and without `Idempotency-Key`). The one warning in this run is Starlette's deprecation warning about using `httpx` with `starlette.testclient`. The PostgreSQL concurrency test uses two independent PostgreSQL sessions: keyed requests replay one result; keyless duplicate requests yield one success and one 409, with exactly one enrollment, deduction, and activity registration.
 
 Model/migration parity is enforced by `alembic check` on the migrated database:
 
@@ -156,7 +150,7 @@ Identity claims (same convention as orders #1873/#1887/#1895/#1898/#1899): `X-Or
 
 Error codes: `40400` unknown session / unknown enrollment / unknown registration on the listener; `40900` not eligible (`signup_state` in `data`) / duplicate enrollment (`already_signed_up`) / Idempotency-Key reused with a different request; `40901` entitlement deduction failed (`reason=entitlement_insufficient`); `42200` validation error; `50200` activity-module call failed (deduction already refunded).
 
-`openapi.json` is exported at the repo root (`scripts/export_openapi.py`, 9000 bytes).
+`openapi.json` is exported at the repo root (`scripts/export_openapi.py`, 9830 bytes in this revision).
 
 ## 7. Interpretations & boundary handling
 
@@ -167,7 +161,7 @@ The work order leaves a few points open; each interpretation is applied consiste
 3. **Deduction failure status**: the work order names no status for an entitlement failure → 409 `40901` (business-state conflict). `test_insufficient_entitlement_409`.
 4. **Non-members and entitlement**: non-members have no entitlement account — `fee_mode=entitlement` + non-member deducts nothing and `entitlement_remaining=null`. `test_non_member_authorization_flow`.
 5. **Eligibility states**: the eligibility service belongs to another work order; this order treats `{can_signup, waitlist_available}` as enrollable and everything else (closed / not_started / ended / already_signed_up / …) as 409 + `signup_state` (AC4 generalizes). Local duplicate defense: same member+session (or same non-member phone+session) → 409 `already_signed_up` backed by partial unique index `uq_acad_enrollments_session_member`; the eligibility service stays the authority. `test_duplicate_member_enrollment_conflict`, `test_duplicate_non_member_enrollment_conflict`.
-6. **Empty `Idempotency-Key`**: treated as absent. `test_empty_idempotency_key_treated_as_absent`. Same key with a different request body → 409. A nonempty `(org_id, Idempotency-Key)` obtains a PostgreSQL transaction advisory lock before any external side effect; a concurrent identical request waits, then replays the committed first response. `test_concurrent_same_key_serializes_before_external_side_effects` proves it yields exactly one enrollment, idempotency row, deduction, and activity registration. The partial unique index remains the durable last line of defense.
+6. **Empty `Idempotency-Key`**: treated as absent. `test_empty_idempotency_key_treated_as_absent`. Same key with a different request body → 409. Before external side effects, PostgreSQL transaction advisory locks serialize both the natural identity `(org_id, site_id, session_id, member_user_id or non_member_phone)` and any nonempty `(org_id, Idempotency-Key)`. A keyed duplicate replays the committed first response; a keyless duplicate gets 409 after the first transaction commits. `test_concurrent_enrollment_serializes_before_external_side_effects` covers both cases with independent PostgreSQL sessions and verifies only one deduction and activity registration. The partial unique indexes remain durable last lines of defense.
 7. **Dependency failures**: eligibility unknown session → 404; an unclassified crash of the eligibility client surfaces as HTTP 500 (not swallowed, not masked) — the real client should define a typed error; activity-module failure → 502 + refund (AC1).
 8. **Tenant and caller boundaries**: queries over stored enrollments are filtered by both `org_id` and `site_id`; `test_other_site_cannot_read_or_promote_enrollment` verifies a same-org caller from another site receives 404 and cannot trigger a deduction. The promotion listener accepts only the `integration` role claim; `test_regular_member_cannot_call_promotion_listener` verifies 403 before side effects. The role/tenant headers are claims injected by the trusted authentication gateway, which must strip client-supplied copies; the service does not implement credential authentication. Audit fields on every table (`AuditMixin`), soft delete via `deleted_at` + `soft_delete_filter`, config only from env vars, no cross-border SDKs (dependencies are fastapi/uvicorn/sqlalchemy/alembic/psycopg/pydantic/pytest/httpx only), pgvector/Redis not used because this order has neither vector search nor caching needs.
 
@@ -201,7 +195,7 @@ app/
   models/             base.py (AuditMixin/soft delete) + business.py (4 tables)
   config.py db.py errors.py identity.py schemas.py dependencies.py
 alembic/              env.py + versions/0001_initial.py (CHECK/partial-unique parity with models)
-tests/                PostgreSQL fixtures + 4 test files, 38 tests (including offline SQLite)
+tests/                PostgreSQL fixtures + 3 test files, 38 tests
 scripts/              smoke.py (19 steps) + export_openapi.py
 openapi.json          exported schema (9000 bytes)
 ```

@@ -33,10 +33,10 @@ Interpretations the work order leaves open (all stated in README §7):
   deducts nothing, entitlement_remaining=null in the response.
 - Idempotency: the first response body + status are stored in the same
   transaction as the enrollment; a failed attempt rolls the key away so the
-  client can retry with the same key.  Same key + different request body ->
-  409.  Concurrent duplicate -> the loser refunds its deduction, its
-  transaction rolls back (unique index uq_acad_enrollment_idempotency_key)
-  and answers 409.
+  client can retry with the same key. Same key + different request body ->
+  409. PostgreSQL transaction advisory locks serialize matching request keys
+  and natural enrollment identities before external effects; a keyless
+  duplicate is rejected before any second deduction or registration call.
 """
 from __future__ import annotations
 
@@ -135,22 +135,28 @@ def check_eligibility(
 # idempotency replay and concurrency serialization
 # ---------------------------------------------------------------------------
 def _lock_idempotency_key(db: Session, req: EnrollmentRequest) -> None:
-    """Serialize requests before external effects, using each DB's transaction.
+    """Serialize the same enrollment identity before any external side effect.
 
-    PostgreSQL uses a transaction-scoped advisory lock keyed by org and key.
-    SQLite's ``BEGIN IMMEDIATE`` obtains its database write reservation before
-    the replay lookup and holds it until commit/rollback. This lets the same
-    service flow run offline against a temporary SQLite database; SQLite is a
-    verification mode, not the production concurrency backend.
+    PostgreSQL transaction advisory locks cover both the natural enrollment
+    identity (also when the caller omits Idempotency-Key) and, when present,
+    the request key. Taking sorted lock ids avoids lock-order deadlocks when
+    two requests share different subsets of those identities.
     """
-    if not req.idempotency_key:
-        return
-    if db.get_bind().dialect.name == "sqlite":
-        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-        return
-    lock_material = f"{req.user.org_id}\0{req.idempotency_key}".encode("utf-8")
-    lock_key = int.from_bytes(hashlib.sha256(lock_material).digest()[:8], "big", signed=True)
-    db.execute(select(func.pg_advisory_xact_lock(lock_key)))
+    natural_identity = (
+        req.user.org_id,
+        req.user.site_id,
+        req.session_id,
+        req.user.user_id if req.is_member else (req.non_member_phone or ""),
+    )
+    materials = ["enrollment\0" + "\0".join(natural_identity)]
+    if req.idempotency_key:
+        materials.append(f"idempotency\0{req.user.org_id}\0{req.idempotency_key}")
+    lock_keys = {
+        int.from_bytes(hashlib.sha256(material.encode("utf-8")).digest()[:8], "big", signed=True)
+        for material in materials
+    }
+    for lock_key in sorted(lock_keys):
+        db.execute(select(func.pg_advisory_xact_lock(lock_key)))
 
 
 def _replay_idempotent(db: Session, req: EnrollmentRequest) -> EnrollOutcome | None:

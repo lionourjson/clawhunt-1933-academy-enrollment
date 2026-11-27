@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import uuid
 
+import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import sessionmaker
 
@@ -357,11 +358,12 @@ def test_read_helper_unknown_enrollment_404(client):
     assert r.status_code == 404
 
 
-def test_concurrent_same_key_serializes_before_external_side_effects(
-    client, eligibility_stub, entitlement_stub, registrations_stub, publisher_stub,
+@pytest.mark.parametrize("with_key", [True, False], ids=["same-key", "no-key"])
+def test_concurrent_enrollment_serializes_before_external_side_effects(
+    with_key, client, eligibility_stub, entitlement_stub, registrations_stub, publisher_stub,
     pg_engine,
 ):
-    """Two concurrent requests produce one external registration and deduction."""
+    """Concurrent duplicate identity produces at most one external side-effect set."""
     from fastapi.testclient import TestClient
 
     from app import dependencies as app_deps
@@ -379,8 +381,10 @@ def test_concurrent_same_key_serializes_before_external_side_effects(
     entitlement_stub.add_account(user_id, 8)
     headers = {
         "X-Org-Id": org_id, "X-Site-Id": "site-concurrent", "X-User-Id": user_id,
-        "X-User-Role": "member", "Idempotency-Key": f"key-{uuid.uuid4()}",
+        "X-User-Role": "member",
     }
+    if with_key:
+        headers["Idempotency-Key"] = f"key-{uuid.uuid4()}"
 
     def independent_session():
         db = maker()
@@ -408,9 +412,12 @@ def test_concurrent_same_key_serializes_before_external_side_effects(
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses = list(pool.map(lambda _: send_request(), range(2)))
-        assert [response.status_code for response in responses] == [201, 201]
-        assert responses[0].json()["data"] == responses[1].json()["data"]
-        assert sorted(response.json()["meta"]["replayed"] for response in responses) == [False, True]
+        if with_key:
+            assert [response.status_code for response in responses] == [201, 201]
+            assert responses[0].json()["data"] == responses[1].json()["data"]
+            assert sorted(response.json()["meta"]["replayed"] for response in responses) == [False, True]
+        else:
+            assert sorted(response.status_code for response in responses) == [201, 409]
         assert len(entitlement_stub.active_deductions(user_id)) == 1
         assert len([call for call in entitlement_stub.calls if call["member_user_id"] == user_id]) == 1
         assert len(registrations_stub.calls) == 1
@@ -421,7 +428,7 @@ def test_concurrent_same_key_serializes_before_external_side_effects(
             )).all()) == 1
             assert len(check_db.scalars(select(AcadEnrollmentIdempotency).where(
                 AcadEnrollmentIdempotency.org_id == org_id
-            )).all()) == 1
+            )).all()) == int(with_key)
     finally:
         if previous is None:
             app.dependency_overrides.pop(app_deps.get_session, None)

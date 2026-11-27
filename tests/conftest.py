@@ -1,8 +1,7 @@
 """pytest fixtures: real PostgreSQL 16 (never SQLite).
 
-- test database APP_DATABASE_TEST_URL (default
-  postgresql+psycopg://postgres@127.0.0.1:5432/academy_enrollments_test) is
-  created via APP_DATABASE_ADMIN_URL when missing;
+- test database APP_DATABASE_TEST_URL is created via
+  APP_DATABASE_ADMIN_URL when missing; both URLs must be supplied by environment;
 - each test runs inside a transaction that is rolled back afterwards;
 - dependency_overrides swap get_db/get_session for the test session and bind
   fresh stubs (eligibility / entitlement / registrations / publisher) per
@@ -34,10 +33,8 @@ from app.models.business import (  # noqa: F401
 from app.publisher.stub import StubEventPublisher
 from app.registrations.stub import StubRegistrationsClient
 
-TEST_DB_URL = os.environ.get(
-    "APP_DATABASE_TEST_URL",
-    "postgresql+psycopg://postgres@127.0.0.1:5432/academy_enrollments_test",
-)
+TEST_DB_URL = os.environ["APP_DATABASE_TEST_URL"]
+ADMIN_DB_URL = os.environ["APP_DATABASE_ADMIN_URL"]
 
 ORG = "org-demo"
 SITE_EAST = "site-east"
@@ -63,13 +60,7 @@ def _ensure_test_db(admin_url: str, test_url: str) -> None:
 
 @pytest.fixture(scope="session")
 def pg_engine() -> Generator[Engine, None, None]:
-    _ensure_test_db(
-        os.environ.get(
-            "APP_DATABASE_ADMIN_URL",
-            "postgresql+psycopg://postgres@127.0.0.1:5432/postgres",
-        ),
-        TEST_DB_URL,
-    )
+    _ensure_test_db(ADMIN_DB_URL, TEST_DB_URL)
     engine = create_engine(TEST_DB_URL, future=True)
     Base.metadata.create_all(engine)
     yield engine
