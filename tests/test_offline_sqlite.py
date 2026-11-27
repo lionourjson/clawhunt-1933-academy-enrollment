@@ -56,6 +56,10 @@ def test_sqlite_offline_concurrent_same_key_has_one_side_effect_set(tmp_path):
     def run_request(_):
         db = maker()
         try:
+            # Mirror a test harness that has already autobegun a SQLAlchemy
+            # Session transaction with a read before calling the service.
+            db.scalars(select(AcadEnrollmentIdempotency)).all()
+            assert db.in_transaction()
             barrier.wait(timeout=5)
             result = enroll(db, eligibility, entitlement, registrations, publisher, request)
             db.commit()
