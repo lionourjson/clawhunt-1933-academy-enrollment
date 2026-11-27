@@ -28,7 +28,7 @@ not money; the 「金额以分存整数」 rule has no carrier here — README s
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Uuid, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -142,7 +142,7 @@ class AcadEnrollmentIdempotency(AuditMixin, Base):
         Uuid(), ForeignKey("acad_enrollments.id"), nullable=False
     )
     status_code: Mapped[int] = mapped_column(Integer, nullable=False)
-    response_body: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    response_body: Mapped[dict] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
 
     __table_args__ = (
         Index(
@@ -167,7 +167,7 @@ class AcademyEventOutbox(AuditMixin, Base):
         Uuid(), ForeignKey("acad_enrollments.id"), nullable=False
     )
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
 
     __table_args__ = (
         Index("ix_academy_event_outbox_enrollment_id", "enrollment_id"),

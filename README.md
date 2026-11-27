@@ -4,7 +4,7 @@ Member Space Platform · Stage VI "Academy v1" · work order **【S6-ACAD-020】
 
 `POST /api/mini/academy/sessions/{sid}/enrollments` — the full enrollment flow: signup-eligibility check → entitlement deduction → activity-module registration → `acad_enrollments` row → member learning record → `academy.enrollment.created` event. Plus `Idempotency-Key` replay, deduction rollback when the activity module fails (AC1), and the waitlist-promotion listener (`registration.promoted` → deduct 1 slot).
 
-Backend: Python 3.14.3 / FastAPI / SQLAlchemy 2 / Alembic / **real PostgreSQL 16.10** (tests run against PostgreSQL, never SQLite). All configuration is read from environment variables (`.env.example`). This order has **no money fields** — `fee_mode=entitlement` counts benefit slots, not money, so the 「金额以分存整数」 rule has no carrier here (stated per the work-order convention).
+Backend: Python 3.14.3 / FastAPI / SQLAlchemy 2 / Alembic / PostgreSQL 16.10. The integration suite uses PostgreSQL; `tests/test_offline_sqlite.py` also verifies the real enrollment service with SQLite and no database server. All configuration is read from environment variables (`.env.example`). This order has **no money fields** — `fee_mode=entitlement` counts benefit slots, not money, so the 「金额以分存整数」 rule has no carrier here (stated per the work-order convention).
 
 All data in this repository is **fictional** (course sessions, companies, people, phone numbers are invented; no real personal or business information; no customer names appear).
 
@@ -18,7 +18,7 @@ Quoted verbatim from the work order (Chinese original).
 
 - **Implementation**: `app/enrollment/service.py` `enroll` — step ② `_maybe_deduct` calls `StubEntitlementClient.deduct` (ledger entry, member account −1); step ③ `_call_activity` raises `dependency_failed` (HTTP 502) on `RegistrationsError`; the failure path calls `entitlement.refund(deduction.deduction_id)` **before** re-raising, so the ledger entry is marked refunded and the account is restored. The enrollment transaction also rolls back (no enrollment row, no idempotency key survives a failed attempt).
 - **Evidence**: `tests/test_acceptance.py::test_ac1_activity_failure_refunds_deduction` asserts the entitlement call sequence is exactly `[deduct, refund]`, `active_deductions()` is empty, `remaining(member-east-001) == 8` (restored), the HTTP answer is `502 code=50200`, and the `acad_enrollments` table is empty afterwards. `tests/test_enrollment_flow.py::test_failed_attempt_releases_idempotency_key` adds the retry side of the rollback: after the 502 the idempotency row is gone, and the same key succeeds on retry with `replayed=false`. (The smoke run does not inject an activity-module failure — the stub is in-process and cannot be told to fail over HTTP — so the rollback evidence lives in these two tests, both against real PostgreSQL.)
-- **Test**: passed (§4 — 37 passed).
+- **Test**: passed (§4 — 38 passed, including offline SQLite concurrency).
 
 ### AC2 「同一 Idempotency-Key 请求两次只产生一条报名与一条扣减（测试通过）」
 
@@ -73,19 +73,29 @@ set APP_DATABASE_URL=postgresql+psycopg://postgres@127.0.0.1:5432/academy_enroll
 .venv/Scripts/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Requires a reachable PostgreSQL 16 (no SQLite fallback anywhere). Smoke needs a **fresh** database (enrollments are unique per member+session by design, so a second run on the same DB hits 409 — that is the duplicate defense, not a bug).
+Production and full-suite verification use PostgreSQL 16. The core enrollment service also supports deterministic offline verification with SQLite: SQLite obtains `BEGIN IMMEDIATE` before checking the idempotency row and holds its database write reservation through commit/rollback. This mode runs the actual enrollment service and uses two independent sessions to verify idempotency and side-effect counts; SQLite's coarse database-wide write reservation is for local verification, while PostgreSQL advisory locks remain the production concurrency mechanism. The smoke script still needs a **fresh** PostgreSQL database because enrollments are unique per member+session.
+
+### Offline core-flow check
+
+SQLite ships with Python; no server or separate database setup is needed. From the repository root, install `requirements.txt` and run:
+
+```
+python -m pytest -q tests/test_offline_sqlite.py
+```
+
+The test creates a temporary SQLite database, creates the SQLAlchemy model tables, runs two concurrent service calls with the same org/key, verifies one enrollment, one idempotency row, one entitlement deduction, and one activity registration, then deletes the temporary directory with pytest's `tmp_path` fixture. The test does not connect to PostgreSQL. To run the full integration suite and PostgreSQL concurrency test, configure the PostgreSQL variables in `.env.example` and run `python -m pytest -q`.
 
 ## 4. Tests — real run output
 
-Environment: Windows 10.0.26200 x64, PostgreSQL 16.10 (Visual C++ build 1944, 64-bit), Python 3.14.3, packages `fastapi==0.118.0 uvicorn==0.37.0 sqlalchemy==2.0.44 alembic==1.16.5 psycopg==3.2.10 pydantic==2.12.3 pytest==8.4.2 httpx==0.28.1`.
+Environment: Windows 10.0.26200 x64, PostgreSQL 16.10 for integration tests, Python 3.14.3, SQLAlchemy 2.0.44, pytest 9.2.0. The offline SQLite test requires no database service.
 
 ```
-$ .venv/Scripts/python.exe -m pytest -q
-.....................................                                    [100%]
-37 passed, 1 warning in 0.50s
+$ python -m pytest -q
+......................................                                   [100%]
+38 passed, 1 warning in 0.83s
 ```
 
-Per-file: `test_acceptance.py` 4 (AC1–AC4), `test_enrollment_boundaries.py` 18, `test_enrollment_flow.py` 15 → **37**. The single warning is a third-party deprecation inside Starlette's `testclient.py:51` (anyio `BlockingPortal` alias) — unrelated to this codebase. The added concurrent same-key test uses two independent PostgreSQL sessions and asserts one enrollment, one idempotency row, one deduction, one activity registration, and one replay response.
+The suite comprises 4 acceptance tests, 18 boundary tests, 15 enrollment-flow tests, and 1 offline SQLite concurrency test. The one warning in this run is Starlette's deprecation warning about using `httpx` with `starlette.testclient`. The PostgreSQL same-key test uses two independent PostgreSQL sessions; the offline test uses two independent SQLite sessions and asserts exactly one enrollment, one idempotency row, one deduction, one activity registration, and one replay response.
 
 Model/migration parity is enforced by `alembic check` on the migrated database:
 
@@ -191,7 +201,7 @@ app/
   models/             base.py (AuditMixin/soft delete) + business.py (4 tables)
   config.py db.py errors.py identity.py schemas.py dependencies.py
 alembic/              env.py + versions/0001_initial.py (CHECK/partial-unique parity with models)
-tests/                conftest.py (real PostgreSQL 16) + 3 test files, 36 tests
+tests/                PostgreSQL fixtures + 4 test files, 38 tests (including offline SQLite)
 scripts/              smoke.py (19 steps) + export_openapi.py
 openapi.json          exported schema (9000 bytes)
 ```

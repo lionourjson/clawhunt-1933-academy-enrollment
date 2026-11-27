@@ -135,13 +135,18 @@ def check_eligibility(
 # idempotency replay and concurrency serialization
 # ---------------------------------------------------------------------------
 def _lock_idempotency_key(db: Session, req: EnrollmentRequest) -> None:
-    """Serialize requests with the same org/key before external side effects.
+    """Serialize requests before external effects, using each DB's transaction.
 
-    The transaction-scoped PostgreSQL lock is held until the API commits or
-    rolls back. A waiter then re-reads the committed idempotency row and returns
-    the first response without a second entitlement deduction or registration.
+    PostgreSQL uses a transaction-scoped advisory lock keyed by org and key.
+    SQLite's ``BEGIN IMMEDIATE`` obtains its database write reservation before
+    the replay lookup and holds it until commit/rollback. This lets the same
+    service flow run offline against a temporary SQLite database; SQLite is a
+    verification mode, not the production concurrency backend.
     """
     if not req.idempotency_key:
+        return
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
         return
     lock_material = f"{req.user.org_id}\0{req.idempotency_key}".encode("utf-8")
     lock_key = int.from_bytes(hashlib.sha256(lock_material).digest()[:8], "big", signed=True)
