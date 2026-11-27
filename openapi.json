@@ -1,0 +1,450 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Member Space Platform · Mini-program offline-course enrollment (#1933)",
+  "version": "0.1.0"
+ },
+ "paths": {
+  "/healthz": {
+   "get": {
+    "summary": "Healthz",
+    "operationId": "healthz_healthz_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Healthz Healthz Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/mini/academy/sessions/{session_id}/enrollments": {
+   "post": {
+    "summary": "Enroll",
+    "description": "POST /api/mini/academy/sessions/{sid}/enrollments (工作单路由).\n\n201 fresh enrollment; an Idempotency-Key replay answers the FIRST\nresponse (status and body) without touching any downstream client.",
+    "operationId": "enroll_api_mini_academy_sessions__session_id__enrollments_post",
+    "parameters": [
+     {
+      "name": "session_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Session Id"
+      }
+     },
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 200
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Idempotency-Key"
+      }
+     },
+     {
+      "name": "x-org-id",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64,
+       "title": "X-Org-Id"
+      }
+     },
+     {
+      "name": "x-site-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 64,
+       "default": "site-global",
+       "title": "X-Site-Id"
+      }
+     },
+     {
+      "name": "x-user-id",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64,
+       "title": "X-User-Id"
+      }
+     },
+     {
+      "name": "X-User-Role",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 32,
+       "default": "member",
+       "title": "X-User-Role"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EnrollmentCreate"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/internal/academy/listeners/registration-promoted": {
+   "post": {
+    "summary": "Registration Promoted",
+    "operationId": "registration_promoted_api_internal_academy_listeners_registration_promoted_post",
+    "parameters": [
+     {
+      "name": "x-org-id",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64,
+       "title": "X-Org-Id"
+      }
+     },
+     {
+      "name": "x-site-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 64,
+       "default": "site-global",
+       "title": "X-Site-Id"
+      }
+     },
+     {
+      "name": "x-user-id",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64,
+       "title": "X-User-Id"
+      }
+     },
+     {
+      "name": "X-User-Role",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 32,
+       "default": "member",
+       "title": "X-User-Role"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RegistrationPromotedEvent"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Registration Promoted Api Internal Academy Listeners Registration Promoted Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/mini/academy/enrollments/{enrollment_id}": {
+   "get": {
+    "summary": "Get Enrollment",
+    "operationId": "get_enrollment_api_mini_academy_enrollments__enrollment_id__get",
+    "parameters": [
+     {
+      "name": "enrollment_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Enrollment Id"
+      }
+     },
+     {
+      "name": "x-org-id",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64,
+       "title": "X-Org-Id"
+      }
+     },
+     {
+      "name": "x-site-id",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 64,
+       "default": "site-global",
+       "title": "X-Site-Id"
+      }
+     },
+     {
+      "name": "x-user-id",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64,
+       "title": "X-User-Id"
+      }
+     },
+     {
+      "name": "X-User-Role",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "maxLength": 32,
+       "default": "member",
+       "title": "X-User-Role"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Enrollment Api Mini Academy Enrollments  Enrollment Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "EnrollmentCreate": {
+    "properties": {
+     "contact_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Contact Id"
+     },
+     "non_member": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/NonMemberAuthorization"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "title": "EnrollmentCreate"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "type": "array",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "title": "HTTPValidationError"
+   },
+   "NonMemberAuthorization": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "phone": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 5,
+      "title": "Phone"
+     },
+     "consent": {
+      "type": "boolean",
+      "const": true,
+      "title": "Consent"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "phone",
+     "consent"
+    ],
+    "title": "NonMemberAuthorization"
+   },
+   "RegistrationPromotedData": {
+    "properties": {
+     "registration_id": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Registration Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "registration_id"
+    ],
+    "title": "RegistrationPromotedData"
+   },
+   "RegistrationPromotedEvent": {
+    "properties": {
+     "event_type": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Event Type"
+     },
+     "data": {
+      "$ref": "#/components/schemas/RegistrationPromotedData"
+     }
+    },
+    "type": "object",
+    "required": [
+     "event_type",
+     "data"
+    ],
+    "title": "RegistrationPromotedEvent"
+   },
+   "ValidationError": {
+    "properties": {
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "Location"
+     },
+     "msg": {
+      "type": "string",
+      "title": "Message"
+     },
+     "type": {
+      "type": "string",
+      "title": "Error Type"
+     }
+    },
+    "type": "object",
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError"
+   }
+  }
+ }
+}
